@@ -1,6 +1,6 @@
 services:
   tasmoadmin:
-    image: ghcr.io/tasmoadmin/tasmoadmin:v5.1.1
+    image: ghcr.io/tasmoadmin/tasmoadmin:v5.1.2
     volumes:
       - "/mnt/nas/tasmoadmin-config:/data"
     deploy:
