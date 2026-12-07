@@ -21,7 +21,7 @@ services:
       mode: global
 
   adguard:
-    image: adguard/adguardhome:v1.0.1
+    image: adguard/adguardhome:v1.0.2
     entrypoint: ["/bin/sh", "/run/dns/adguard-entrypoint.sh"]
     networks: [default]
     ports:
