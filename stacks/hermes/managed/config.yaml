@@ -15,6 +15,16 @@ model:
 database:
   journal_mode: delete
 
+# v1: the gateway's own Webapp listener replaces the deprecated s6 Web
+# Dashboard (the compose no longer sets HERMES_DASHBOARD). Binds the port
+# Traefik already routes; the non-loopback bind stays behind the dashboard
+# sign-in fed by the HERMES_DASHBOARD_BASIC_AUTH_* env.
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9119
+  public_url: https://hermes.danhughes.dev
+
 mcp_servers:
   mcpjungle:
     url: https://mcp.danhughes.dev/mcp

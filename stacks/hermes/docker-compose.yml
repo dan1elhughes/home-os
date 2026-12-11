@@ -16,8 +16,9 @@ services:
       - TELEGRAM_ALLOWED_USERS=${TELEGRAM_ALLOWED_USERS?error}
       - TELEGRAM_FAMILY_CHAT=${TELEGRAM_FAMILY_CHAT?error}
       - TELEGRAM_ADMIN_USER=${TELEGRAM_ADMIN_USER?error}
-      # The dashboard refuses a non-loopback bind without a sign-in provider.
-      - HERMES_DASHBOARD=1
+      # The gateway Webapp (managed webapp block, port 9119) serves the web
+      # UI; the non-loopback bind refuses to serve without a sign-in
+      # provider, so the basic-auth vars below stay.
       - HERMES_DASHBOARD_PUBLIC_URL=https://hermes.danhughes.dev
       - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_BASIC_AUTH_USERNAME?error}
       - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD?error}
