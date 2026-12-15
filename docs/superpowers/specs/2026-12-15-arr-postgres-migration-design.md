@@ -101,10 +101,11 @@ Same pattern for `RADARR__*` (5438), `LIDARR__*` (5439) and
 For each app, against rehearsal databases in its own Postgres instance:
 
 1. Create `<app>-rehearsal` and `<app>-rehearsal-log`.
-2. Copy `<app>.db` (all of `-wal` and `-shm` included) to a working
-   directory on the NAS or on cl03. Open the copy once with sqlite3 and run
-   `PRAGMA wal_checkpoint(TRUNCATE);` so pgloader sees all frames in the
-   `.db` file.
+2. Take a consistent copy of the live SQLite database with the SQLite
+   online backup API (for example Python `sqlite3.Connection.backup`), so
+   the rehearsal does not need the app to stop. Open the copy once with
+   sqlite3 and run `PRAGMA wal_checkpoint(TRUNCATE);` so pgloader sees all
+   frames in the `.db` file.
 3. Start a throwaway container of the same app image with a temporary
    `/config` and the Postgres env vars pointing at the rehearsal
    databases. Wait for startup to finish, then stop and remove it. This
@@ -130,6 +131,15 @@ For each app, against rehearsal databases in its own Postgres instance:
 Preparation already done: TrueNAS datasets and Postgres containers running,
 both databases per app exist, schema SQL saved for each app's main
 database, rehearsal passed for all four.
+
+If one app fails its rehearsal, cut over only the apps that passed and
+postpone the failed app. The other three do not wait.
+
+Dan runs the TrueNAS UI steps (datasets, custom app YAML, and confirming
+destructive live steps per `AGENTS.md`). The migration steps themselves
+(`createdb`, SQLite backup, schema restore, pgloader, sequence reset) run
+from cl03 over SSH and Docker, with `stacks/deploy-local.sh media` from the
+laptop. Working files live in a temporary directory on cl03.
 
 1. Stop all four apps:
    `docker --context swarm service scale media_sonarr=0` (and the other
@@ -166,6 +176,11 @@ not changed by Sonarr when Postgres is used, so the app returns to its
 previous SQLite database. Restore `config.xml` from the backup if needed.
 Postgres containers stay running and can be removed from TrueNAS later.
 
+Rollback is a safety net for the cutover and verification window only. Any
+write made on Postgres after cutover is lost by a rollback. The backup
+files stay on the NAS as an archive after verification; rolling back days
+later would discard later writes.
+
 ## Builder's calls (made after the design review, not discussed with Dan)
 
 - Passwords: literal `<app>`/`<app>`, matching the existing
@@ -179,6 +194,13 @@ Postgres containers stay running and can be removed from TrueNAS later.
   commit and merge after verification.
 - Safety backups go to `/mnt/nas/arr-migration-backups/<date>/<app>/` on the
   NAS.
+- Rehearsal takes a consistent copy with the SQLite online backup API, with
+  no app pause. Cutover copies the files after the app stops.
+- If a rehearsal fails, only apps that passed cut over in the window.
+- Rollback covers the cutover and verification window only; the backup
+  files stay as an archive later.
+- The agent runs all migration steps from cl03 over SSH and Docker and the
+  media stack deploy from the laptop; Dan runs the TrueNAS UI steps.
 
 ## Left to the builder
 
