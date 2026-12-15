@@ -941,3 +941,70 @@ the app sync. Then check:
 - Discoveries / deviations: none. No app was stopped, scaled, restarted or
   modified; the databases and the Phase 1 working-tree files were not
   changed. This commit changes only the runbook file.
+
+## Execution log — Phase 6
+
+- UTC time: window started at 2026-12-15T22:03:34Z and ended at
+  2026-12-15T22:08:12Z (performer; laptop for swarm/deploy, SSH on cl03 for
+  backup and load).
+- Stop confirmations:
+  - Tasks running before the scale to 0:
+    `media_sonarr.1` on cl03 (Running 21 hours), `media_radarr.1` on cl02
+    (Running 20 hours), `media_lidarr.1` on cl01 (Running 2 days),
+    `media_prowlarr.1` on cl01 (Running 2 days).
+  - `docker --context swarm service scale media_sonarr=0 media_radarr=0
+    media_lidarr=0 media_prowlarr=0` converged all four services to 0.
+  - `docker --context swarm service ps media_<app> --format '{{.Name}}
+    {{.CurrentState}}'` printed no rows for any of the four apps.
+- Backups under `/mnt/nas/arr-migration-backups/2026-12-15/` (each directory
+  has `<app>.db` and `config.xml` as required):
+  - `sonarr/`: `config.xml` (641 B), `logs.db` (1806336 B), `logs.db-shm`
+    (32768 B), `logs.db-wal` (24752 B), `sonarr.db` (35258368 B),
+    `sonarr.db-shm` (32768 B), `sonarr.db-wal` (1371992 B).
+  - `radarr/`: `config.xml` (643 B), `logs.db` (2129920 B), `logs.db-shm`
+    (32768 B), `logs.db-wal` (24752 B), `radarr.db` (25202688 B). No
+    `radarr.db-wal` / `radarr.db-shm` existed in the config dir.
+  - `lidarr/`: `config.xml` (643 B), `lidarr.db` (4911104 B), `logs.db`
+    (405504 B), `logs.db-shm` (32768 B), `logs.db-wal` (24752 B). No
+    `lidarr.db-wal` / `lidarr.db-shm` existed in the config dir.
+  - `prowlarr/`: `applications.json` (61458 B), `config.xml` (645 B),
+    `indexers.json` (53695 B), `logs.db` (73981952 B), `logs.db-shm`
+    (32768 B), `logs.db-wal` (24752 B), `prowlarr.db` (123076608 B).
+- Load results (sonarr, radarr, lidarr; Prowlarr skipped, `prowlarr-main` and
+  `prowlarr-log` each still have 0 public tables):
+  - Sonarr (5437, `sonarr-main`): cutover copy `sonarr-cutover.db: 39 tables`;
+    schema restore exit 0 with no errors/warnings; pgloader exit 0, 0 errors,
+    29307 rows, 30.1 MB, 1.554s; reset sequences `DO`; row-count diff empty
+    (38 tables on both sides). Sanity counts: Series 74, Episodes 4697.
+  - Radarr (5438, `radarr-main`): cutover copy `radarr-cutover.db: 42 tables`
+    (integrity_check `ok`); schema restore exit 0 with no errors/warnings;
+    pgloader exit 0, 0 errors, 30629 rows, 22.1 MB, 1.590s; reset sequences
+    `DO`; row-count diff empty (41 tables on both sides). Sanity counts:
+    Movies 237, MovieFiles 227.
+  - Lidarr (5439, `lidarr-main`): cutover copy `lidarr-cutover.db: 41 tables`
+    (integrity_check `ok`); schema restore exit 0 with no errors/warnings;
+    pgloader exit 0, 0 errors, 9514 rows, 3.4 MB, 1.027s; reset sequences
+    `DO`; row-count diff empty (40 tables on both sides). Sanity counts:
+    Artists 15, Albums 147.
+- Deviation (sqlite copy for Radarr and Lidarr only): the exact
+  `sqlite-backup.py` command against `/mnt/nas/<app>-config:/src:ro` failed
+  with `sqlite3.OperationalError: unable to open database file`. The stopped
+  databases are WAL mode, and after app stop no `-shm` file exists; a
+  read-only NFS mount cannot create the `-shm` file. The DB files were copied
+  to `/mnt/nas/arr-migration-work/<app>-src/<app>.db`, `PRAGMA
+  integrity_check` returned `ok` for both, and the same
+  `sqlite-backup.py` command was run with that staged directory mounted rw
+  as `/src`. Sonarr used the original read-only mount because its `-wal`/`-shm`
+  files existed. No Phase 6 command text was changed.
+- Deploy: `cd stacks && ./deploy-local.sh media` exited 0 with all four
+  `media_*` services converged; the uncommitted Phase 1 working-tree edits
+  (`stacks/media/docker-compose.yml`, `truenas-databases/docker-compose.yml`,
+  `truenas-databases/README.md`) were deployed. Service states after ~55 s
+  (all `Running`, no errors):
+  - `media_sonarr.1` on cl01 (`Running 55 seconds ago`), 1/1 replica.
+  - `media_radarr.1` on cl03 (`Running 54 seconds ago`), 1/1 replica.
+  - `media_lidarr.1` on cl01 (`Running 55 seconds ago`), 1/1 replica.
+  - `media_prowlarr.1` on cl01 (`Running 56 seconds ago`), 1/1 replica.
+- Phase 7 verification was not run (left for the next performer). The Phase 1
+  working-tree files were not committed; this commit changes only the runbook
+  file.
