@@ -26,6 +26,7 @@ services:
       - PGID=${PGID?error}
       - TZ=${TZ?error}
       - PROWLARR__AUTH__METHOD=External
+      - PROWLARR__SERVER__ALLOWEDHOSTS=prowlarr,prowlarr.danhughes.dev
       - PROWLARR__POSTGRES__HOST=10.10.10.60
       - PROWLARR__POSTGRES__PORT=5440
       - PROWLARR__POSTGRES__USER=prowlarr
@@ -55,6 +56,7 @@ services:
       - PGID=${PGID?error}
       - TZ=${TZ?error}
       - RADARR__AUTH__METHOD=External
+      - RADARR__SERVER__ALLOWEDHOSTS=radarr,radarr.danhughes.dev
       - RADARR__POSTGRES__HOST=10.10.10.60
       - RADARR__POSTGRES__PORT=5438
       - RADARR__POSTGRES__USER=radarr
@@ -86,6 +88,7 @@ services:
       - PGID=${PGID?error}
       - TZ=${TZ?error}
       - SONARR__AUTH__METHOD=External
+      - SONARR__SERVER__ALLOWEDHOSTS=sonarr,sonarr.danhughes.dev
       - SONARR__POSTGRES__HOST=10.10.10.60
       - SONARR__POSTGRES__PORT=5437
       - SONARR__POSTGRES__USER=sonarr
@@ -117,6 +120,7 @@ services:
       - PGID=${PGID?error}
       - TZ=${TZ?error}
       - LIDARR__AUTH__METHOD=External
+      - LIDARR__SERVER__ALLOWEDHOSTS=lidarr,lidarr.danhughes.dev
       - LIDARR__POSTGRES__HOST=10.10.10.60
       - LIDARR__POSTGRES__PORT=5439
       - LIDARR__POSTGRES__USER=lidarr
