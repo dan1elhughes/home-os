@@ -1240,3 +1240,46 @@ the app sync. Then check:
 - Discoveries / deviations: none. No live data was changed apart from the
   no-op rehearsal database drop and work-directory removal; no apps were
   restarted, scaled or reconfigured. This commit changes only the runbook file.
+
+## Execution log — Phase 11 (Dan) and final state
+
+- UTC time: 2026-12-15, evening session after Phase 10.
+- Dan added three Prowlarr indexers in the UI: LimeTorrents, The Pirate Bay,
+  YTS (all Torrent, Public, priority 25, Standard). They show in Prowlarr
+  with ids 1, 2 and 3, all enabled.
+- The other two from the Phase 11 table could not be added:
+  - EZTV: its add test fails because Cloudflare returns HTTP 451
+    UnavailableForLegalReasons at `https://eztvx.to/home` (cf-ray LHR;
+    `server: cloudflare`). DNS is not the cause: the node resolves through
+    `10.10.10.20` (our resolver, also used by the container via
+    `127.0.0.11`), and `eztvx.to` returns the same Cloudflare IPs from
+    10.10.10.20, 1.1.1.1 and 8.8.8.8. EZTV was already failing before the
+    migration (Sonarr had it disabled until 08:10 the next day).
+  - TheRARBG: not offered by Prowlarr 3.1.0. The fresh-start definitions
+    update (indexers.prowlarr.com master/12) does not include `therarbg`
+    (664 schema entries, no match); only an old `therarbg.yml` from October
+    2025 remains in `/config/Definitions`. No add attempt was logged.
+  - Also tried 1337x (add test fails: Cloudflare protection) and one add
+    test failed with "Name: Should be unique".
+- App sync result: Sonarr has `LimeTorrents (Prowlarr)` and
+  `The Pirate Bay (Prowlarr)`; Radarr has `The Pirate Bay (Prowlarr)` and
+  `YTS (Prowlarr)`; Lidarr has `The Pirate Bay (Prowlarr)`. LimeTorrents was
+  skipped for Radarr/Lidarr ("No results in configured categories" from
+  Prowlarr's test query); YTS is movie-only so synced to Radarr only.
+- Health checks after the cutover (`/api/*/health`, after triggering
+  `CheckHealth`):
+  - Sonarr: error `RemovedSeriesCheck` for "Bradley Walsh's Million Pound
+    Shot" (tvdbid 484160 removed from TheTVDB) + `AllowedHostsCheck` warning.
+  - Radarr, Lidarr, Prowlarr: `AllowedHostsCheck` warning only.
+  - A transient Transmission "Connection refused (transmission:9091)" health
+    warning appeared at 22:17 during the doco-cd restart before Transmission
+    was ready; it cleared on the next `CheckHealth`. From each app container
+    `transmission:9091` now answers HTTP 409 (normal RPC).
+  - Follow-up on the removed TVDB series: TheTVDB reclassified "Bradley
+    Walsh's Million Pound Shot" as a movie (TheTVDB movie ID 377645, TMDB ID
+    339785), so there is no alternate TVDB series ID for Sonarr. Remove the
+    series in Sonarr; it can be added to Radarr by TMDB 339785 or TVDB
+    377645.
+- Final state: all four apps on PostgreSQL 18.7, all data for Sonarr/Radarr/
+  Lidarr preserved, Prowlarr fresh with 3 applications and 3 working
+  indexers. Migration complete.
