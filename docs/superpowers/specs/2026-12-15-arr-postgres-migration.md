@@ -1283,3 +1283,31 @@ the app sync. Then check:
 - Final state: all four apps on PostgreSQL 18.7, all data for Sonarr/Radarr/
   Lidarr preserved, Prowlarr fresh with 3 applications and 3 working
   indexers. Migration complete.
+
+## Follow-up — Allowed Hosts (2026-12-15)
+
+The `AllowedHostsCheck` warning was cleared by setting allowed hosts through
+the compose env vars (mapped to `<App>:Server:AllowedHosts`, which overrides
+`config.xml`):
+
+```yaml
+- SONARR__SERVER__ALLOWEDHOSTS=sonarr,sonarr.danhughes.dev
+- RADARR__SERVER__ALLOWEDHOSTS=radarr,radarr.danhughes.dev
+- LIDARR__SERVER__ALLOWEDHOSTS=lidarr,lidarr.danhughes.dev
+- PROWLARR__SERVER__ALLOWEDHOSTS=prowlarr,prowlarr.danhughes.dev
+```
+
+Checked with a throwaway Sonarr 4.0.20 container first: the startup log
+showed `Accepting requests for hosts: sonarr, sonarr.danhughes.dev,
+localhost, 127.0.0.1, [::1], <container-hostname>`. Committed as `4870b3f`
+and pushed; doco-cd redeployed the media stack (22:43Z) and recreated the
+four services.
+
+Proof after deploy:
+- All four startup logs show `Accepting requests for hosts: <app>,
+  <app>.danhughes.dev, localhost, 127.0.0.1, [::1], <container-hostname>`.
+- Disallowed Host header (`Host: evil.example`) returns HTTP 400 on all
+  four; the overlay service name (`http://<app>:<port>/ping`) returns 200;
+  the ingress (`https://<app>.danhughes.dev/ping`) returns 200 in about
+  0.07–0.08 s.
+- `/api/*/health` returns `[]` (no warnings or errors) on all four apps.
