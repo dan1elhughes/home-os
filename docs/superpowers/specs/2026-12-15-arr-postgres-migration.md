@@ -906,3 +906,38 @@ the app sync. Then check:
   changed. The work directory holds the helper scripts, the four rehearsal
   SQLite copies and the four `<app>-main-schema.sql` files. This commit
   changes only the runbook file.
+
+## Execution log — Phase 5
+
+- UTC time: 2026-12-15T22:02:35Z (performer, laptop for `docker --context
+  swarm` and node SSH).
+- Node and container placement (from `docker --context swarm service ps
+  media_<app>`): sonarr on cl03 (`10.10.10.23`), radarr on cl02
+  (`10.10.10.22`), lidarr and prowlarr on cl01 (`10.10.10.21`). Containers
+  were discovered on each node with `docker ps --filter name=media_<app>`.
+- Backup directory: `/mnt/nas/arr-migration-backups/2026-12-15/pre-cutover/`.
+- Recorded status and counts per app (all four reported `databaseType:
+  sqLite`, as expected):
+
+  ```text
+  sonarr   version 4.0.20.3014   databaseType sqLite  databaseVersion 3.54.1  migrationVersion 217  startTime 2026-12-15T01:09:17Z  series 74
+  radarr   version 7.0.3.10918   databaseType sqLite  databaseVersion 3.53.4  migrationVersion 243  startTime 2026-12-15T01:51:48Z  movies 237
+  lidarr   version 3.1.6.5079    databaseType sqLite  databaseVersion 3.53.4  migrationVersion 81   startTime 2026-12-13T06:18:03Z  artists 15
+  prowlarr version 3.1.0.5799    databaseType sqLite  databaseVersion 3.53.4  migrationVersion 44   startTime 2026-12-13T06:18:05Z  indexers 5, applications 3
+  ```
+
+  Live counts equal the scoping base values (Sonarr 74, Radarr 237, Lidarr
+  15, Prowlarr 5/3). These are the Phase 7 equality references for Sonarr,
+  Radarr and Lidarr; Prowlarr starts fresh.
+- Files written under `pre-cutover/`: `sonarr-status.json`,
+  `sonarr-counts.txt`, `radarr-status.json`, `radarr-counts.txt`,
+  `lidarr-status.json`, `lidarr-counts.txt`, `prowlarr-status.json`,
+  `prowlarr-counts.txt`. Each status JSON holds `version`, `databaseType`,
+  `databaseVersion`, `migrationVersion` and `startTime`.
+- Prowlarr export: `/mnt/nas/arr-migration-backups/2026-12-15/prowlarr/`
+  holds `indexers.json` (53695 bytes) and `applications.json` (61458 bytes).
+  Both `jq -e 'type == "array"'` checks exited 0; `jq length` returned 5 for
+  indexers and 3 for applications.
+- Discoveries / deviations: none. No app was stopped, scaled, restarted or
+  modified; the databases and the Phase 1 working-tree files were not
+  changed. This commit changes only the runbook file.
