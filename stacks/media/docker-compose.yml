@@ -26,6 +26,12 @@ services:
       - PGID=${PGID?error}
       - TZ=${TZ?error}
       - PROWLARR__AUTH__METHOD=External
+      - PROWLARR__POSTGRES__HOST=10.10.10.60
+      - PROWLARR__POSTGRES__PORT=5440
+      - PROWLARR__POSTGRES__USER=prowlarr
+      - PROWLARR__POSTGRES__PASSWORD=prowlarr
+      - PROWLARR__POSTGRES__MAINDB=prowlarr-main
+      - PROWLARR__POSTGRES__LOGDB=prowlarr-log
     volumes:
       - "/mnt/nas/prowlarr-config:/config"
     healthcheck:
@@ -49,6 +55,12 @@ services:
       - PGID=${PGID?error}
       - TZ=${TZ?error}
       - RADARR__AUTH__METHOD=External
+      - RADARR__POSTGRES__HOST=10.10.10.60
+      - RADARR__POSTGRES__PORT=5438
+      - RADARR__POSTGRES__USER=radarr
+      - RADARR__POSTGRES__PASSWORD=radarr
+      - RADARR__POSTGRES__MAINDB=radarr-main
+      - RADARR__POSTGRES__LOGDB=radarr-log
     volumes:
       - "/mnt/nas/radarr-config:/config"
       - "downloads_complete:/downloads/complete"
@@ -74,6 +86,12 @@ services:
       - PGID=${PGID?error}
       - TZ=${TZ?error}
       - SONARR__AUTH__METHOD=External
+      - SONARR__POSTGRES__HOST=10.10.10.60
+      - SONARR__POSTGRES__PORT=5437
+      - SONARR__POSTGRES__USER=sonarr
+      - SONARR__POSTGRES__PASSWORD=sonarr
+      - SONARR__POSTGRES__MAINDB=sonarr-main
+      - SONARR__POSTGRES__LOGDB=sonarr-log
     volumes:
       - "/mnt/nas/sonarr-config:/config"
       - "downloads_complete:/downloads/complete"
@@ -99,6 +117,12 @@ services:
       - PGID=${PGID?error}
       - TZ=${TZ?error}
       - LIDARR__AUTH__METHOD=External
+      - LIDARR__POSTGRES__HOST=10.10.10.60
+      - LIDARR__POSTGRES__PORT=5439
+      - LIDARR__POSTGRES__USER=lidarr
+      - LIDARR__POSTGRES__PASSWORD=lidarr
+      - LIDARR__POSTGRES__MAINDB=lidarr-main
+      - LIDARR__POSTGRES__LOGDB=lidarr-log
     volumes:
       - "/mnt/nas/lidarr-config:/config"
       - "downloads_complete:/downloads/complete"

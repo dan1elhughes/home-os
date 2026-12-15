@@ -14,6 +14,10 @@
 #   gitea-postgres          5434
 #   mcpjungle-postgres      5435
 #   ombi-postgres           5436
+#   sonarr-postgres         5437
+#   radarr-postgres         5438
+#   lidarr-postgres         5439
+#   prowlarr-postgres       5440
 #   kuma-mariadb            3306
 name: truenas-databases
 
@@ -106,6 +110,78 @@ services:
       - /mnt/SSD/local/cluster-db/ombi:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ombi -d ombi"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  sonarr-postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sonarr
+      POSTGRES_PASSWORD: sonarr
+      POSTGRES_DB: sonarr-main
+    ports:
+      - "10.10.10.60:5437:5432"
+    volumes:
+      - /mnt/SSD/local/cluster-db/sonarr:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonarr -d sonarr-main"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  radarr-postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: radarr
+      POSTGRES_PASSWORD: radarr
+      POSTGRES_DB: radarr-main
+    ports:
+      - "10.10.10.60:5438:5432"
+    volumes:
+      - /mnt/SSD/local/cluster-db/radarr:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U radarr -d radarr-main"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  lidarr-postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lidarr
+      POSTGRES_PASSWORD: lidarr
+      POSTGRES_DB: lidarr-main
+    ports:
+      - "10.10.10.60:5439:5432"
+    volumes:
+      - /mnt/SSD/local/cluster-db/lidarr:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lidarr -d lidarr-main"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  prowlarr-postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: prowlarr
+      POSTGRES_PASSWORD: prowlarr
+      POSTGRES_DB: prowlarr-main
+    ports:
+      - "10.10.10.60:5440:5432"
+    volumes:
+      - /mnt/SSD/local/cluster-db/prowlarr:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prowlarr -d prowlarr-main"]
       interval: 10s
       timeout: 5s
       retries: 5

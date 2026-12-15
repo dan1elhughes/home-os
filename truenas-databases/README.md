@@ -20,7 +20,14 @@ the swarm.
 | `gitea-postgres` | `postgres:18.6` | `/mnt/SSD/local/cluster-db/gitea` | 5434 |
 | `mcpjungle-postgres` | `postgres:18.6` | `/mnt/SSD/local/cluster-db/mcpjungle` | 5435 |
 | `ombi-postgres` | `postgres:18.6` | `/mnt/SSD/local/cluster-db/ombi` | 5436 |
+| `sonarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/sonarr` | 5437 |
+| `radarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/radarr` | 5438 |
+| `lidarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/lidarr` | 5439 |
+| `prowlarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/prowlarr` | 5440 |
 | `kuma-mariadb` | `mariadb:12.3` | `/mnt/SSD/local/cluster-db/kuma` | 3306 |
+
+Each of the four arr Postgres instances also needs a second database
+`<app>-log` (`createdb`). The four new datasets are owner 999:999.
 
 ## Deviation from the runbook
 
