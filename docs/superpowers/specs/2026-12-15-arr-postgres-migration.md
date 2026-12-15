@@ -1071,3 +1071,84 @@ the app sync. Then check:
   and Lidarr continue until Phase 11 adds the indexers and the indexer sync
   runs. The Phase 1 working-tree files were not committed; this commit
   changes only the runbook file.
+
+## Execution log — Phase 8
+
+- UTC time: started 2026-12-15T22:15:13Z; doco-cd poll check ended at
+  2026-12-15T22:19:10Z (performer, laptop).
+- Working-tree check: `git status --short` listed only
+  `stacks/media/docker-compose.yml`, `truenas-databases/README.md` and
+  `truenas-databases/docker-compose.yml` (107 insertions). The runbook file had
+  no uncommitted changes, so it was not changed in the deployment commit.
+- Commit and push:
+  - Commit `99f428264123b9edd7879e22e77303979007537d`
+    (`99f4282 Move arr app databases to Postgres on TrueNAS`, 3 files changed,
+    107 insertions). The runbook file was added to the `git add` command but
+    had no diff, so it was not part of this commit.
+  - `git push origin master` result: `435198b..99f4282 master -> master`
+    (pushed the earlier local runbook commits too).
+- Task IDs before the doco-cd poll
+  (`docker --context swarm service ps media_sonarr media_radarr media_lidarr
+  media_prowlarr --format '{{.Name}} {{.ID}} {{.CurrentState}}'`):
+
+  ```text
+  media_lidarr.1   vjny7dbz6r81  Running
+  media_prowlarr.1 b6sf216nebnt  Running
+  media_radarr.1   l645ywimqhdr  Running
+  media_sonarr.1   uu1p174quc9o  Running
+  ```
+
+- doco-cd state before the poll: `doco-cd_doco-cd.1` (`1vgqqgle2ocf`) was
+  `Running` on cl03 since 2 hours. The previous poll at 22:17:19Z was the first
+  after the push:
+  - `revision`: `99f428264123b9edd7879e22e77303979007537d`
+  - `changes detected, proceeding with deployment` for `stacks/media`,
+    `compose_config: true`, `mismatch_services: null`
+  - `deploying swarm stack` at 22:17:22Z; `job completed successfully` at
+    22:18:12Z (`elapsed_time: 52.488s`), `next_run: 2026-12-15T22:23:12Z`.
+  - `docker --context swarm service logs --since 10m doco-cd_doco-cd | tail -50`
+    ended with these lines (condensed to the key fields):
+
+  ```text
+  22:17:19Z polling repository job_id=01a27bc8-13b4-740b-a085-8956c6647895
+  22:17:21Z resolved and published repository content revision=99f428264123b9edd7879e22e77303979007537d
+  22:17:21Z changes detected stack=media compose_config=true
+  22:17:22Z deploying swarm stack reference=refs/heads/master revision=99f428264123b9edd7879e22e77303979007537d
+  22:17:27Z..22:18:07Z deployment in progress phase=deploying swarm stack
+  22:18:12Z job completed successfully elapsed_time=52.488s next_run=2026-12-15T22:23:12Z
+  ```
+
+  No errors were logged. (The 22:06Z poll, before the push, also deployed
+  `media` at revision `435198b` because the apps were scaled to 0 in Phase 6;
+  that was before this phase.)
+- Double roll: **yes**. doco-cd reported `compose_config: true` (it compared
+  revision `435198b` from its last deployment with `99f4282`; the laptop
+  `deploy-local.sh` config was not in its state), so it redeployed `media` and
+  replaced all four tasks. Task IDs after the poll and API checks:
+
+  ```text
+  media_lidarr.1   a95rm29qtn7p  Running 35 seconds ago  cl01
+  media_prowlarr.1 smxlprl9eqy8  Running 34 seconds ago  cl01
+  media_radarr.1   1jcjkmohrttu  Running 33 seconds ago  cl03
+  media_sonarr.1   1sc0s0negxvs  Running 32 seconds ago  cl01
+  ```
+
+  All four task IDs changed from the before values. No app task is in a
+  failed or rejected state.
+- Post-poll API status and count checks (per app on its node, after the
+  redeploy; container IDs discovered with `docker ps`):
+
+  ```text
+  sonarr   container 03d926f5ec9b  version 4.0.20.3014  databaseType postgreSQL  databaseVersion 18.7  migrationVersion 217  series 74
+  radarr   container 4539f8202890  version 7.0.3.10918  databaseType postgreSQL  databaseVersion 18.7  migrationVersion 243  movies 237
+  lidarr   container c9d450341842  version 3.1.6.5079   databaseType postgreSQL  databaseVersion 18.7  migrationVersion 81   artists 15
+  prowlarr container 5e7364e05521  version 3.1.0.5799   databaseType postgreSQL  databaseVersion 18.7  migrationVersion 44   applications 3, indexers 0
+  ```
+
+  Versions, migration versions and counts equal the Phase 5/7 values for all
+  four apps. Prowlarr still has 3 applications and 0 indexers; indexers were
+  not re-added (Phase 11, Dan).
+- Discoveries / deviations: the expected no-double-roll result did not occur;
+  doco-cd redeployed `media` with no error and the apps still pass all status
+  and count checks. No services were scaled or restarted manually in this
+  phase. Phase 9, 10 and 11 were not started.
