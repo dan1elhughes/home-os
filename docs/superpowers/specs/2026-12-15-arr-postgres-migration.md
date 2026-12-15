@@ -674,3 +674,32 @@ sudo rm -rf /mnt/nas/arr-migration-work
    TrueNAS backup regime covers `/mnt/SSD/local/cluster-db`, as for the
    other database datasets. If stronger point-in-time backups are wanted,
    add `pg_dump` jobs later.
+
+## Execution log — Phase 1
+
+- UTC time: 2026-12-15T21:39:18Z.
+- Files changed in the working tree (uncommitted, as the runbook requires):
+  - `truenas-databases/docker-compose.yml`: port-map comment now lists
+    `sonarr-postgres 5437`, `radarr-postgres 5438`, `lidarr-postgres 5439`,
+    `prowlarr-postgres 5440`; added the four `*-postgres` services after
+    `ombi-postgres` with the exact values from Phase 1.
+  - `truenas-databases/README.md`: added the four rows to the images/data
+    table and a note that each needs a `<app>-log` database (`createdb`) and
+    that the four new datasets are owner `999:999`.
+  - `stacks/media/docker-compose.yml`: added the six
+    `<APP>__POSTGRES__*` env lines to each of `sonarr`, `radarr`, `lidarr` and
+    `prowlarr` with ports 5437-5440 and the matching users, passwords and
+    `-main`/`-log` databases.
+- Validation commands and result:
+  - `PUID=1000 PGID=1000 TZ=Europe/London docker compose -f stacks/media/docker-compose.yml config >/dev/null`
+    exited 0 (`media config OK`). It printed the expected warnings that
+    `deploy.labels` are only applied to Swarm services (pre-existing labels
+    for all services in that file).
+  - `docker compose -f truenas-databases/docker-compose.yml config >/dev/null`
+    exited 0 (`truenas-databases config OK`) with no warnings.
+  - Rendered output check confirmed the four new services publish
+    5437/5438/5439/5440 and the media stack renders all 24
+    `*__POSTGRES__*` env values with the correct hosts, ports and DB names.
+- Discoveries / deviations: none. The `git status --short` after validation
+  listed only the three Phase 1 files (107 insertions total). The three files
+  stay uncommitted until Phase 9 per the runbook (not staged in this commit).
