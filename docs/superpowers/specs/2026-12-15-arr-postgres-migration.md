@@ -1152,3 +1152,91 @@ the app sync. Then check:
   doco-cd redeployed `media` with no error and the apps still pass all status
   and count checks. No services were scaled or restarted manually in this
   phase. Phase 9, 10 and 11 were not started.
+
+## Execution log — Phase 10
+
+- UTC time: 2026-12-15T22:24:30Z (performer, SSH on cl03, 10.10.10.23, and
+  node SSH for the app checks).
+- Phase 9 was not needed: Phase 7 and Phase 8 passed. No rollback was run.
+- Rehearsal database drop (exact Phase 10 loop): all eight databases
+  (`<app>-rehearsal` and `<app>-rehearsal-log` for sonarr, radarr, lidarr and
+  prowlarr) did not exist (they were dropped in Phase 4); psql reported
+  `does not exist, skipping` for each, and the drop exited 0.
+- Database listings after cleanup (`SELECT datname FROM pg_database ORDER BY 1`
+  per app; default `postgres`, `template0`, `template1` remain in each):
+
+  ```text
+  == sonarr (5437) ==
+  postgres
+  sonarr-log
+  sonarr-main
+  template0
+  template1
+  == radarr (5438) ==
+  postgres
+  radarr-log
+  radarr-main
+  template0
+  template1
+  == lidarr (5439) ==
+  lidarr-log
+  lidarr-main
+  postgres
+  template0
+  template1
+  == prowlarr (5440) ==
+  postgres
+  prowlarr-log
+  prowlarr-main
+  template0
+  template1
+  ```
+
+- Work directory: `sudo rm -rf /mnt/nas/arr-migration-work` exited 0;
+  `/mnt/nas/arr-migration-work` is gone. The schema files and rehearsal/cutover
+  copies in it were removed with it (as accepted).
+- Backups archive `/mnt/nas/arr-migration-backups/2026-12-15/` was kept and
+  checked (`find ... -type f`, size in bytes):
+  - `sonarr/`: `config.xml` 641, `logs.db` 1806336, `logs.db-shm` 32768,
+    `logs.db-wal` 24752, `sonarr.db` 35258368, `sonarr.db-shm` 32768,
+    `sonarr.db-wal` 1371992.
+  - `radarr/`: `config.xml` 643, `logs.db` 2129920, `logs.db-shm` 32768,
+    `logs.db-wal` 24752, `radarr.db` 25202688.
+  - `lidarr/`: `config.xml` 643, `lidarr.db` 4911104, `logs.db` 405504,
+    `logs.db-shm` 32768, `logs.db-wal` 24752.
+  - `prowlarr/`: `applications.json` 61458, `config.xml` 645,
+    `indexers.json` 53695, `logs.db` 73981952, `logs.db-shm` 32768,
+    `logs.db-wal` 24752, `prowlarr.db` 123076608.
+  - `pre-cutover/`: status JSON and counts files for all four apps.
+- SQLite files in `/mnt/nas/<app>-config` were kept (not removed):
+  `<app>.db`, `logs.db` and `config.xml` exist for all four apps.
+- Service tasks (`docker --context swarm service ps media_sonarr media_radarr
+  media_lidarr media_prowlarr`):
+
+  ```text
+  media_lidarr.1   a95rm29qtn7p Running 6 minutes ago cl01
+  media_prowlarr.1 smxlprl9eqy8 Running 6 minutes ago cl01
+  media_radarr.1   1jcjkmohrttu Running 6 minutes ago cl03
+  media_sonarr.1   1sc0s0negxvs Running 6 minutes ago cl01
+  ```
+
+- Post-cleanup API status check (`GET /system/status` per app, container
+  discovered with `docker ps` on its node):
+
+  ```text
+  sonarr   container 03d926f5ec9b  version 4.0.20.3014  databaseType postgreSQL  databaseVersion 18.7  migrationVersion 217
+  radarr   container 4539f8202890  version 7.0.3.10918  databaseType postgreSQL  databaseVersion 18.7  migrationVersion 243
+  lidarr   container c9d450341842  version 3.1.6.5079   databaseType postgreSQL  databaseVersion 18.7  migrationVersion 81
+  prowlarr container 5e7364e05521  version 3.1.0.5799   databaseType postgreSQL  databaseVersion 18.7  migrationVersion 44
+  ```
+
+  All four apps report `databaseType: postgreSQL` with the same versions and
+  migration versions as Phase 7/8.
+- Handoff notes: Postgres backups are not made by the apps; the TrueNAS backup
+  regime covers `/mnt/SSD/local/cluster-db` as for the other database datasets
+  (add `pg_dump` jobs later if stronger point-in-time backups are wanted). Phase
+  11 remains for Dan: re-add the five Prowlarr indexers (not done here;
+  Prowlarr still has 0 indexers and 3 applications).
+- Discoveries / deviations: none. No live data was changed apart from the
+  no-op rehearsal database drop and work-directory removal; no apps were
+  restarted, scaled or reconfigured. This commit changes only the runbook file.
