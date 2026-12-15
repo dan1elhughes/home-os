@@ -1,0 +1,676 @@
+# Runbook: move the arr app databases from NFS SQLite to Postgres
+
+This is the single document for the work. It contains context, decisions and
+every step to run, in order. A performer with no other context can follow it.
+
+## Context
+
+Sonarr, Radarr, Lidarr and Prowlarr keep their SQLite databases on NFS under
+`/mnt/nas/<app>-config`. Under write bursts SQLite locking over NFS stalls:
+API calls take seconds to minutes, fail with "database is locked", and the
+UI spins. All four apps support Postgres natively (env vars
+`<APP>__POSTGRES__HOST`, `__PORT`, `__USER`, `__PASSWORD`, `__MAINDB`,
+`__LOGDB`). Each app needs two databases: `<app>-main` and `<app>-log`. The
+apps do not create databases; they create tables themselves. Upstream has no
+SQLite-to-Postgres migration and marks it unsupported. Use the proven
+schema-restore method: let the app create the schema on Postgres 18, dump
+the schema only, drop and recreate the database, restore the empty schema,
+load data only with `pgloader`, then reset sequences.
+
+Goal: move all four databases to Postgres on TrueNAS, keep the data, cut
+over all four in one short window, and keep the SQLite files as rollback.
+
+Do **not** commit or push the `stacks/media/docker-compose.yml` change
+before the data is loaded. doco-cd polls `master` every 5 minutes and would
+restart the apps on empty Postgres databases.
+
+## Access and conventions
+
+- Repo on the laptop: `/Users/dan/src/github.com/dan1elhughes/home-os`.
+  `stacks/deploy-local.sh` uses the `op` CLI (1Password) and the `swarm`
+  Docker context. `git` remote is `origin` (`dan1elhughes/home-os`), branch
+  `master`.
+- Swarm nodes: `cl01`=10.10.10.21 (manager), `cl02`=10.10.10.22,
+  `cl03`=10.10.10.23. SSH user `core`, passwordless `sudo` on all three.
+  Swarm commands from the laptop use `docker --context swarm ...`.
+- TrueNAS: `10.10.10.60` (`meridian`), SSH as `dan`, **no sudo and no docker
+  access**. NAS path `/mnt/SSD/local/cluster-db` is only visible on
+  TrueNAS. Dan runs the TrueNAS UI steps; the performer does everything
+  else.
+- Every node sees the NAS cluster export at `/mnt/nas` (from TrueNAS
+  `/mnt/SSD/local/cluster`). App configs are `/mnt/nas/<app>-config`, owned
+  by 1000:1000.
+- Run all phases from an SSH shell on `cl03` (`ssh 10.10.10.23`) unless the
+  step says laptop or TrueNAS. `core` is in the `docker` group on cl03.
+- Images `postgres:18.7`, `ghcr.io/roxedus/pgloader:latest` and
+  `python:3.15-alpine` are pulled on cl03. Pull any missing app image on
+  cl03 with `docker pull <image>`.
+- Live-system rules from `AGENTS.md`: discover the actual task and
+  container before acting, take backups before writes, ask Dan before
+  destructive live steps (stopping the four apps and dropping/recreating
+  databases in the window).
+
+## App values
+
+| app | image | config dir | sqlite main db | API base (inside container) | Postgres port | databases |
+| --- | --- | --- | --- | --- | --- | --- |
+| sonarr | `ghcr.io/linuxserver/sonarr:4.0.20` | `/mnt/nas/sonarr-config` | `sonarr.db` | `http://localhost:8989/api/v3` | 5437 | `sonarr-main`, `sonarr-log` |
+| radarr | `ghcr.io/linuxserver/radarr:7.0.3` | `/mnt/nas/radarr-config` | `radarr.db` | `http://localhost:7878/api/v3` | 5438 | `radarr-main`, `radarr-log` |
+| lidarr | `ghcr.io/linuxserver/lidarr:3.1.6` | `/mnt/nas/lidarr-config` | `lidarr.db` | `http://localhost:8686/api/v1` | 5439 | `lidarr-main`, `lidarr-log` |
+| prowlarr | `ghcr.io/linuxserver/prowlarr:3.1.0` | `/mnt/nas/prowlarr-config` | `prowlarr.db` | `http://localhost:9696/api/v1` | 5440 | `prowlarr-main`, `prowlarr-log` |
+
+Postgres host is `10.10.10.60` for all four. User and password equal the
+app name (for example `sonarr`/`sonarr`), matching the existing
+`truenas-databases` file. Each user is a Postgres superuser (created by
+`POSTGRES_USER`), so it can create and drop databases.
+
+Base counts at scoping time (record live values again in Phase 6):
+Sonarr 74 series; Radarr 237 movies; Lidarr 15 artists; Prowlarr 5
+indexers and 3 applications.
+
+## Phase 1 — repo edits (working tree only; do not commit yet)
+
+Edit these three files in `/Users/dan/src/github.com/dan1elhughes/home-os`.
+Leave the changes uncommitted until Phase 9.
+
+1. `truenas-databases/docker-compose.yml`
+   - Update the port-map comment at the top to add:
+     `sonarr-postgres 5437`, `radarr-postgres 5438`, `lidarr-postgres 5439`,
+     `prowlarr-postgres 5440`.
+   - Add four services after `ombi-postgres` (same shape as the others):
+
+```yaml
+  sonarr-postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sonarr
+      POSTGRES_PASSWORD: sonarr
+      POSTGRES_DB: sonarr-main
+    ports:
+      - "10.10.10.60:5437:5432"
+    volumes:
+      - /mnt/SSD/local/cluster-db/sonarr:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonarr -d sonarr-main"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  radarr-postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: radarr
+      POSTGRES_PASSWORD: radarr
+      POSTGRES_DB: radarr-main
+    ports:
+      - "10.10.10.60:5438:5432"
+    volumes:
+      - /mnt/SSD/local/cluster-db/radarr:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U radarr -d radarr-main"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  lidarr-postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lidarr
+      POSTGRES_PASSWORD: lidarr
+      POSTGRES_DB: lidarr-main
+    ports:
+      - "10.10.10.60:5439:5432"
+    volumes:
+      - /mnt/SSD/local/cluster-db/lidarr:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lidarr -d lidarr-main"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  prowlarr-postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: prowlarr
+      POSTGRES_PASSWORD: prowlarr
+      POSTGRES_DB: prowlarr-main
+    ports:
+      - "10.10.10.60:5440:5432"
+    volumes:
+      - /mnt/SSD/local/cluster-db/prowlarr:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prowlarr -d prowlarr-main"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+```
+
+2. `truenas-databases/README.md`
+   - Add rows to the images/data table:
+
+```
+| `sonarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/sonarr` | 5437 |
+| `radarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/radarr` | 5438 |
+| `lidarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/lidarr` | 5439 |
+| `prowlarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/prowlarr` | 5440 |
+```
+
+   - Add a line: each of these needs a second database `<app>-log`
+     (`createdb`), and that the four datasets are owner 999:999.
+
+3. `stacks/media/docker-compose.yml`
+   - Add these env lines to the `sonarr` service environment list:
+
+```yaml
+      - SONARR__POSTGRES__HOST=10.10.10.60
+      - SONARR__POSTGRES__PORT=5437
+      - SONARR__POSTGRES__USER=sonarr
+      - SONARR__POSTGRES__PASSWORD=sonarr
+      - SONARR__POSTGRES__MAINDB=sonarr-main
+      - SONARR__POSTGRES__LOGDB=sonarr-log
+```
+
+   - Same for `radarr` with `RADARR__POSTGRES__*`, port 5438, DBs
+     `radarr-main` / `radarr-log`; `lidarr` with `LIDARR__POSTGRES__*`,
+     port 5439, `lidarr-main` / `lidarr-log`; `prowlarr` with
+     `PROWLARR__POSTGRES__*`, port 5440, `prowlarr-main` / `prowlarr-log`.
+   - Check YAML syntax: `docker compose -f stacks/media/docker-compose.yml config >/dev/null`
+     may complain about missing `${PUID}` variables; use
+     `PUID=1000 PGID=1000 TZ=Europe/London docker compose -f stacks/media/docker-compose.yml config >/dev/null`.
+   - Same syntax check for `truenas-databases/docker-compose.yml` (its
+     variables are literal; `docker compose -f truenas-databases/docker-compose.yml config >/dev/null`).
+
+## Phase 2 — TrueNAS steps (Dan)
+
+1. Create four leaf datasets under `/mnt/SSD/local/cluster-db`:
+   `sonarr`, `radarr`, `lidarr`, `prowlarr`. For each, set the owner to UID
+   999 and GID 999 (names `netdata`/`docker`), like the existing leaf
+   datasets. Do not mount them anywhere else.
+2. Update the databases custom app: TrueNAS UI > Apps > the
+   `cluster-databases` custom app (project `ix-cluster-databases-*`) > Edit
+   YAML > replace with the updated `truenas-databases/docker-compose.yml`
+   from the working tree > Save. Wait until all containers (including the
+   four new `*-postgres` ones) are healthy.
+
+## Phase 3 — create databases and check access (performer, on cl03)
+
+Verify all four Postgres are reachable:
+
+```sh
+for p in 5437 5438 5439 5440; do
+  docker run --rm --network host postgres:18.7 \
+    pg_isready -h 10.10.10.60 -p "$p"
+done
+```
+
+Expected: `accepting connections` four times.
+
+Create the four log databases (main databases were created by the image):
+
+```sh
+for spec in sonarr:5437 radarr:5438 lidarr:5439 prowlarr:5440; do
+  app=${spec%%:*}; port=${spec##*:}
+  docker run --rm --network host postgres:18.7 \
+    psql "postgresql://$app:$app@10.10.10.60:$port/postgres" \
+    -c "CREATE DATABASE \"$app-log\" OWNER $app;"
+done
+```
+
+Check the databases exist for each app:
+
+```sh
+for spec in sonarr:5437 radarr:5438 lidarr:5439 prowlarr:5440; do
+  app=${spec%%:*}; port=${spec##*:}
+  docker run --rm --network host postgres:18.7 \
+    psql "postgresql://$app:$app@10.10.10.60:$port/postgres" \
+    -Atc "SELECT datname FROM pg_database WHERE datname LIKE '$app-%' ORDER BY 1"
+done
+```
+
+Expected per app: `<app>-log` and `<app>-main`.
+
+## Phase 4 — helper scripts and rehearsal (performer, on cl03)
+
+Create the work and backup directories and helper files:
+
+```sh
+sudo mkdir -p /mnt/nas/arr-migration-work
+sudo chown 1000:1000 /mnt/nas/arr-migration-work
+sudo mkdir -p /mnt/nas/arr-migration-backups
+```
+
+Create `/mnt/nas/arr-migration-work/sqlite-backup.py`:
+
+```python
+import sqlite3
+import sys
+
+app, out = sys.argv[1], sys.argv[2]
+src = sqlite3.connect(f"file:/src/{app}.db?mode=ro", uri=True, timeout=10)
+dst = sqlite3.connect(f"/work/{out}")
+src.backup(dst)
+dst.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+tables = dst.execute(
+    "SELECT count(*) FROM sqlite_master WHERE type='table'"
+).fetchone()[0]
+print(f"{out}: {tables} tables")
+dst.close()
+src.close()
+```
+
+Create `/mnt/nas/arr-migration-work/reset-sequences.sql`:
+
+```sql
+DO $$
+DECLARE
+  r record;
+  seq text;
+BEGIN
+  FOR r IN
+    SELECT table_schema, table_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public' AND column_name = 'Id'
+  LOOP
+    seq := pg_get_serial_sequence(format('%I.%I', r.table_schema, r.table_name), 'Id');
+    IF seq IS NOT NULL THEN
+      EXECUTE format(
+        'SELECT setval(%L, COALESCE((SELECT MAX("Id") FROM %I.%I), 0) + 1, false)',
+        seq, r.table_schema, r.table_name
+      );
+    END IF;
+  END LOOP;
+END
+$$;
+```
+
+Rehearse each app. The commands below show `sonarr`; repeat for `radarr`,
+`lidarr` and `prowlarr` using the values table (replace the app name, image,
+config dir, port, API port/prefix). The rehearsal does not touch the live
+apps.
+
+1. Create the rehearsal databases:
+
+```sh
+docker run --rm --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/postgres" \
+  -c 'CREATE DATABASE "sonarr-rehearsal" OWNER sonarr;' \
+  -c 'CREATE DATABASE "sonarr-rehearsal-log" OWNER sonarr;'
+```
+
+2. Take a consistent SQLite copy with the online backup API (no app pause):
+
+```sh
+docker run --rm \
+  -v /mnt/nas/sonarr-config:/src:ro \
+  -v /mnt/nas/arr-migration-work:/work \
+  python:3.15-alpine python /work/sqlite-backup.py sonarr sonarr-rehearsal.db
+```
+
+Expected: `sonarr-rehearsal.db: N tables`.
+
+3. Start a throwaway container of the app image with a temporary `/config`
+   and the rehearsal database env vars, wait for `/ping`, then remove it:
+
+```sh
+sudo rm -rf /tmp/sonarr-rehearsal-config
+sudo mkdir -p /tmp/sonarr-rehearsal-config
+docker run -d --name sonarr-rehearsal-init \
+  -e PUID=1000 -e PGID=1000 -e TZ=Europe/London \
+  -e SONARR__POSTGRES__HOST=10.10.10.60 \
+  -e SONARR__POSTGRES__PORT=5437 \
+  -e SONARR__POSTGRES__USER=sonarr \
+  -e SONARR__POSTGRES__PASSWORD=sonarr \
+  -e SONARR__POSTGRES__MAINDB=sonarr-rehearsal \
+  -e SONARR__POSTGRES__LOGDB=sonarr-rehearsal-log \
+  -v /tmp/sonarr-rehearsal-config:/config \
+  ghcr.io/linuxserver/sonarr:4.0.20
+for i in $(seq 1 60); do
+  docker exec sonarr-rehearsal-init curl -sf -o /dev/null http://localhost:8989/ping && break
+  sleep 2
+done
+docker logs --tail 40 sonarr-rehearsal-init
+docker rm -f sonarr-rehearsal-init
+sudo rm -rf /tmp/sonarr-rehearsal-config
+```
+
+Expected: log reaches normal startup (listening, migrations done). If the
+container exits, read its log; the usual cause is wrong credentials or a
+missing database.
+
+4. Save the main schema and recreate the empty rehearsal database:
+
+```sh
+docker run --rm --network host postgres:18.7 \
+  pg_dump --schema-only --no-owner --no-privileges \
+  "postgresql://sonarr:sonarr@10.10.10.60:5437/sonarr-rehearsal" \
+  > /mnt/nas/arr-migration-work/sonarr-main-schema.sql
+
+docker run --rm --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/postgres" \
+  -c 'DROP DATABASE "sonarr-rehearsal" WITH (FORCE);' \
+  -c 'CREATE DATABASE "sonarr-rehearsal" OWNER sonarr;'
+
+docker run --rm -i --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/sonarr-rehearsal" \
+  -v ON_ERROR_STOP=1 \
+  < /mnt/nas/arr-migration-work/sonarr-main-schema.sql
+```
+
+Expected: the restore prints only `SET` / `DO` / `CREATE` lines and no
+error.
+
+5. Load the data with pgloader. Record the image digest
+   (`docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/roxedus/pgloader:latest`)
+   in the work notes.
+
+```sh
+docker run --rm --network host \
+  -v /mnt/nas/arr-migration-work:/work \
+  ghcr.io/roxedus/pgloader:latest \
+  --with "quote identifiers" --with "data only" \
+  /work/sonarr-rehearsal.db \
+  "postgresql://sonarr:sonarr@10.10.10.60:5437/sonarr-rehearsal"
+```
+
+Expected: pgloader summary table with every table, rows loaded and no
+errors. If any table errors, stop and fix the load options before
+continuing (for example `--with "prefetch rows = 100" --with "batch size = 1MB"`,
+or inspect the reported conversion).
+
+6. Reset sequences:
+
+```sh
+docker run --rm -i --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/sonarr-rehearsal" \
+  -v ON_ERROR_STOP=1 \
+  < /mnt/nas/arr-migration-work/reset-sequences.sql
+```
+
+Expected: `DO` and no error.
+
+7. Compare every table's row count between the SQLite copy and Postgres:
+
+```sh
+docker run --rm --entrypoint python \
+  -v /mnt/nas/arr-migration-work:/work python:3.15-alpine -c '
+import sqlite3
+c = sqlite3.connect("/work/sonarr-rehearsal.db")
+rows = c.execute("select name from sqlite_master where type=\"table\" and name not like \"sqlite_%\" order by name").fetchall()
+for (t,) in rows:
+    print(t + "\t" + str(c.execute("select count(*) from \"" + t + "\"").fetchone()[0]))
+' | sort > /mnt/nas/arr-migration-work/sonarr-rehearsal.sqlite-counts
+
+docker run --rm --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/sonarr-rehearsal" \
+  -X -A -t -F "$(printf '\t')" \
+  -c "SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text::int FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name" \
+  | sort > /mnt/nas/arr-migration-work/sonarr-rehearsal.pg-counts
+
+diff /mnt/nas/arr-migration-work/sonarr-rehearsal.sqlite-counts \
+     /mnt/nas/arr-migration-work/sonarr-rehearsal.pg-counts
+```
+
+Expected: empty diff. Any difference must be explained before cutover (for
+example a table pgloader skipped).
+
+8. Optional sanity check: confirm key row counts match the live app:
+
+```sh
+docker run --rm --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/sonarr-rehearsal" \
+  -c 'SELECT (SELECT count(*) FROM "Series") AS series, (SELECT count(*) FROM "Episodes") AS episodes'
+```
+
+Compare `Series` to the live Sonarr API series count recorded in Phase 5.
+
+9. Drop the rehearsal databases:
+
+```sh
+docker run --rm --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/postgres" \
+  -c 'DROP DATABASE "sonarr-rehearsal" WITH (FORCE);' \
+  -c 'DROP DATABASE "sonarr-rehearsal-log" WITH (FORCE);'
+```
+
+Rehearsal pass criteria: schema created by the app, pgloader load with 0
+errors, sequence reset works, table-count diff empty. Do not proceed for an
+app that fails; the other apps can still cut over.
+
+Keep `/mnt/nas/arr-migration-work/<app>-main-schema.sql` for the cutover.
+
+## Phase 5 — record pre-cutover state (performer, laptop + node SSH)
+
+Before stopping anything, record for each app: app version, database
+type/version, migrationVersion, and the key counts. Save output under
+`/mnt/nas/arr-migration-backups/<YYYY-MM-DD>/pre-cutover/`.
+
+For each app, find its node and container:
+
+```sh
+docker --context swarm service ps media_sonarr --format '{{.Node}}' | head -1
+```
+
+SSH to that node (cl01=10.10.10.21, cl02=10.10.10.22, cl03=10.10.10.23),
+then:
+
+```sh
+cid=$(docker ps --filter name=media_sonarr --format '{{.ID}}' | head -1)
+key=$(grep -o '<ApiKey>[^<]*' /mnt/nas/sonarr-config/config.xml | cut -d'>' -f2)
+docker exec "$cid" curl -s -H "X-Api-Key: $key" http://localhost:8989/api/v3/system/status \
+  | jq '{version, databaseType, databaseVersion, migrationVersion}'
+docker exec "$cid" curl -s -H "X-Api-Key: $key" http://localhost:8989/api/v3/series | jq length
+```
+
+Use the values table for the other apps and their count endpoints:
+Radarr `/api/v3/movie`, Lidarr `/api/v1/artist`, Prowlarr
+`/api/v1/indexer` and `/api/v1/applications`. Save the JSON output and
+counts to the pre-cutover directory. Expect `databaseType: sqLite` now.
+
+## Phase 6 — cutover window (performer; backup, load, start)
+
+Prerequisites: Phase 2 done (TrueNAS), Phase 3 done (databases), Phase 4
+passed for each app, Phase 5 counts saved. Ask Dan for the go before the
+destructive steps in this phase.
+
+1. Stop the four apps from the laptop:
+
+```sh
+docker --context swarm service scale \
+  media_sonarr=0 media_radarr=0 media_lidarr=0 media_prowlarr=0
+```
+
+Confirm no tasks are running:
+
+```sh
+for s in sonarr radarr lidarr prowlarr; do
+  docker --context swarm service ps "media_$s" --format '{{.Name}} {{.CurrentState}}'
+done
+```
+
+Record the tasks/containers that were stopped in the work notes.
+
+2. Back up the SQLite files and `config.xml` for all four apps (from cl03):
+
+```sh
+DATE=$(date +%F)
+for app in sonarr radarr lidarr prowlarr; do
+  d="/mnt/nas/arr-migration-backups/$DATE/$app"
+  sudo mkdir -p "$d"
+  for f in "/mnt/nas/$app-config/$app.db" \
+           "/mnt/nas/$app-config/$app.db-wal" \
+           "/mnt/nas/$app-config/$app.db-shm" \
+           "/mnt/nas/$app-config/logs.db" \
+           "/mnt/nas/$app-config/logs.db-wal" \
+           "/mnt/nas/$app-config/logs.db-shm" \
+           "/mnt/nas/$app-config/config.xml"; do
+    [ -e "$f" ] && sudo cp -a "$f" "$d/"
+  done
+done
+```
+
+Expected: each backup dir holds `<app>.db` and `config.xml` (plus any
+`-wal`/`-shm`/`logs.db` files). This is the rollback state.
+
+3. For each app, make a fresh SQLite copy from the stopped files and load
+   it into the real main database. Do the steps for all four apps before
+   deploying. Commands for `sonarr`; repeat with the values table.
+
+```sh
+docker run --rm \
+  -v /mnt/nas/sonarr-config:/src:ro \
+  -v /mnt/nas/arr-migration-work:/work \
+  python:3.15-alpine python /work/sqlite-backup.py sonarr sonarr-cutover.db
+
+docker run --rm --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/postgres" \
+  -c 'DROP DATABASE IF EXISTS "sonarr-main" WITH (FORCE);' \
+  -c 'CREATE DATABASE "sonarr-main" OWNER sonarr;'
+
+docker run --rm -i --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/sonarr-main" \
+  -v ON_ERROR_STOP=1 \
+  < /mnt/nas/arr-migration-work/sonarr-main-schema.sql
+
+docker run --rm --network host \
+  -v /mnt/nas/arr-migration-work:/work \
+  ghcr.io/roxedus/pgloader:latest \
+  --with "quote identifiers" --with "data only" \
+  /work/sonarr-cutover.db \
+  "postgresql://sonarr:sonarr@10.10.10.60:5437/sonarr-main"
+
+docker run --rm -i --network host postgres:18.7 \
+  psql "postgresql://sonarr:sonarr@10.10.10.60:5437/sonarr-main" \
+  -v ON_ERROR_STOP=1 \
+  < /mnt/nas/arr-migration-work/reset-sequences.sql
+```
+
+Repeat for radarr (5438, `radarr-cutover.db`, `radarr-main`), lidarr
+(5439, `lidarr-cutover.db`, `lidarr-main`) and prowlarr (5440,
+`prowlarr-cutover.db`, `prowlarr-main`). For each, confirm pgloader reports
+no errors and the diff check from Phase 4 step 7 against the cutover copy
+is empty. Leave `<app>-log` empty; the app creates its schema on start.
+
+4. Deploy the media stack from the laptop with the working tree (still
+   uncommitted edits):
+
+```sh
+cd /Users/dan/src/github.com/dan1elhughes/home-os/stacks
+./deploy-local.sh media
+```
+
+Confirm the four services update and start:
+
+```sh
+docker --context swarm service ps media_sonarr media_radarr media_lidarr media_prowlarr
+```
+
+Expected: `Running` (health checks pass after ~30 s).
+
+## Phase 7 — verification (performer; plus a UI check by Dan)
+
+For each app, on its node (as in Phase 5):
+
+```sh
+cid=$(docker ps --filter name=media_sonarr --format '{{.ID}}' | head -1)
+key=$(grep -o '<ApiKey>[^<]*' /mnt/nas/sonarr-config/config.xml | cut -d'>' -f2)
+docker exec "$cid" curl -sS -o /dev/null -w '%{time_total}\n' \
+  -H "X-Api-Key: $key" http://localhost:8989/api/v3/series
+docker exec "$cid" curl -s -H "X-Api-Key: $key" http://localhost:8989/api/v3/system/status \
+  | jq '{version, databaseType, databaseVersion, migrationVersion}'
+docker exec "$cid" curl -s -H "X-Api-Key: $key" http://localhost:8989/api/v3/series | jq length
+```
+
+Pass criteria for each app:
+- `databaseType: postgreSQL`.
+- `version` and `migrationVersion` equal the Phase 5 values.
+- Key counts equal the Phase 5 values: Sonarr series, Radarr movies,
+  Lidarr artists, Prowlarr indexers and applications.
+- A `/series`, `/movie`, `/artist` or `/indexer` request returns in under
+  1 second (was 14 to 40 seconds before).
+- Service logs since startup have no "database is locked" and no Npgsql
+  errors:
+  `docker --context swarm service logs --since 15m media_sonarr | grep -iE 'locked|npgsql|error'`
+  (startup migration lines are expected and fine).
+- A write works: trigger a harmless scheduled command or wait for the next
+  scheduled task. From the UI (System > Tasks) or API
+  `POST /api/v3/command` with `{"name":"RssSync"}` (check the command list
+  first; use the app's own versioned path), then confirm it reaches
+  `completed` with `result: successful`. Make a UI change and undo it (Dan
+  or performer).
+- Dan loads each UI at `https://sonarr.danhughes.dev`,
+  `https://radarr.danhughes.dev`, `https://lidarr.danhughes.dev`,
+  `https://prowlarr.danhughes.dev`; pages load fast and settings open.
+
+Monitor for 10 to 15 minutes and re-check logs and one API timing. Only
+then continue.
+
+## Phase 8 — commit, merge, doco-cd check (performer, laptop)
+
+```sh
+cd /Users/dan/src/github.com/dan1elhughes/home-os
+git add truenas-databases/docker-compose.yml truenas-databases/README.md \
+        stacks/media/docker-compose.yml docs/superpowers/specs/2026-12-15-arr-postgres-migration.md
+git commit -m "Move arr app databases to Postgres on TrueNAS"
+git push origin master
+```
+
+Wait for the next doco-cd poll (5 minutes). Check:
+
+```sh
+docker --context swarm service ps doco-cd_doco-cd
+docker --context swarm service logs --since 10m doco-cd_doco-cd | tail -50
+docker --context swarm service ps media_sonarr media_radarr media_lidarr media_prowlarr
+```
+
+Expected: doco-cd applies the `media` stack with no error; the four apps
+keep the same running tasks (no double roll because the local deploy
+created the same config object names/content). Re-check the API status and
+counts one more time.
+
+## Phase 9 — rollback (only if verification fails)
+
+Use this for all cut-over apps. Postgres writes made after cutover are
+lost; the SQLite files from before the window are the rollback state.
+
+From the laptop:
+1. `docker --context swarm service scale media_sonarr=0 media_radarr=0 media_lidarr=0 media_prowlarr=0`
+2. Revert `stacks/media/docker-compose.yml` to the version without the
+   `*__POSTGRES__*` env vars (if not committed, edit the file back; if
+   committed, `git revert` the commit or restore from before).
+3. If `config.xml` changed since the backup, restore it from
+   `/mnt/nas/arr-migration-backups/$DATE/<app>/config.xml`.
+4. From the laptop `stacks/`: `./deploy-local.sh media`.
+5. Verify the apps start on SQLite (`databaseType: sqLite`, Phase 5 counts).
+   Leave the Postgres containers running for a later retry.
+
+## Phase 10 — cleanup and notes
+
+1. Drop the rehearsal databases (if any remain) and remove the work
+   directory:
+
+```sh
+for spec in sonarr:5437 radarr:5438 lidarr:5439 prowlarr:5440; do
+  app=${spec%%:*}; port=${spec##*:}
+  docker run --rm --network host postgres:18.7 \
+    psql "postgresql://$app:$app@10.10.10.60:$port/postgres" \
+    -c "DROP DATABASE IF EXISTS \"$app-rehearsal\" WITH (FORCE);" \
+    -c "DROP DATABASE IF EXISTS \"$app-rehearsal-log\" WITH (FORCE);"
+done
+sudo rm -rf /mnt/nas/arr-migration-work
+```
+
+2. Keep `/mnt/nas/arr-migration-backups/$DATE/` as the archive (it holds
+   API keys; never commit it). The SQLite files stay in
+   `/mnt/nas/<app>-config` and are no longer used by the apps.
+3. Note in the handoff: Postgres backups are not made by the apps. The
+   TrueNAS backup regime covers `/mnt/SSD/local/cluster-db`, as for the
+   other database datasets. If stronger point-in-time backups are wanted,
+   add `pg_dump` jobs later.
