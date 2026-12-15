@@ -740,3 +740,94 @@ sudo rm -rf /mnt/nas/arr-migration-work
   Postgres ports accept connections.
 - Discoveries / deviations: none. The Phase 1 working-tree edits stayed
   uncommitted; this commit changes only the runbook file.
+
+## Execution log — Phase 4
+
+- UTC time: 2026-12-15T21:57:37Z (performer, SSH on cl03, 10.10.10.23).
+- Helper setup: created `/mnt/nas/arr-migration-work` (owner `1000:1000`) and
+  `/mnt/nas/arr-migration-backups`; wrote `sqlite-backup.py` and
+  `reset-sequences.sql` exactly as in Phase 4.
+- pgloader image digest:
+  `ghcr.io/roxedus/pgloader@sha256:1a7a86ad56623c00ee714ee4969913ed5c6f59ac9785073e2ffd1bea9cc54d31`.
+- Sonarr (port 5437, `ghcr.io/linuxserver/sonarr:4.0.20`): **PASS**.
+  - SQLite copy: `sonarr-rehearsal.db: 39 tables` (38 user tables plus
+    `sqlite_sequence`).
+  - Throwaway container reached `/ping` on port 8989 and created the schema
+    (migrations completed). Schema dump: `sonarr-main-schema.sql` (2273
+    lines); schema restore exited 0 with no errors or warnings.
+  - pgloader default command: 0 errors, 29309 rows, 30.1 MB, 1.410s. It
+    printed only type-conversion warnings (`bigint`/`bigserial` to
+    `integer`, `bigint` to `boolean`, `text` to `varchar`). No pgloader
+    adjustment was needed.
+  - Reset sequences: `DO`, exit 0. Row-count diff: empty (38 tables on both
+    sides). Sanity count: Series 74, Episodes 4697. Rehearsal databases
+    dropped.
+- Radarr (port 5438, `ghcr.io/linuxserver/radarr:7.0.3`): **PASS**.
+  - SQLite copy: `radarr-rehearsal.db: 42 tables` (41 user tables).
+  - Throwaway container reached `/ping` on port 7878 and created the schema
+    (migrations completed). Schema dump: `radarr-main-schema.sql` (1904
+    lines); schema restore exited 0 with no errors or warnings.
+  - pgloader default command: 0 errors, 30629 rows, 22.1 MB, 1.579s. It
+    printed only type-conversion warnings. No pgloader adjustment was
+    needed.
+  - Reset sequences: `DO`, exit 0. Row-count diff: empty (41 tables on both
+    sides). Sanity count: Movies 237, MovieFiles 227. Rehearsal databases
+    dropped.
+- Lidarr (port 5439, `ghcr.io/linuxserver/lidarr:3.1.6`): **PASS** with one
+  transient retry.
+  - Deviation: the first `sqlite-backup.py` attempt exited 1 with
+    `sqlite3.OperationalError: locking protocol` and left a 0-byte
+    `lidarr-rehearsal.db` in `/work`. Removed the 0-byte file and ran the
+    exact same command again. The retry printed
+    `lidarr-rehearsal.db: 41 tables` (40 user tables). No command change was
+    needed.
+  - Throwaway container reached `/ping` on port 8686 and created the schema
+    (migrations completed). Schema dump: `lidarr-main-schema.sql` (2389
+    lines); schema restore exited 0 with no errors or warnings.
+  - pgloader default command: 0 errors, 9513 rows, 3.4 MB, 1.463s. It
+    printed only type-conversion warnings. No pgloader adjustment was
+    needed.
+  - Reset sequences: `DO`, exit 0. Row-count diff: empty (40 tables on both
+    sides). Sanity count: Artists 15, Albums 147. Rehearsal databases
+    dropped.
+- Prowlarr (port 5440, `ghcr.io/linuxserver/prowlarr:3.1.0`): **FAIL**.
+  - SQLite copy: `prowlarr-rehearsal.db: 21 tables` (20 user tables).
+  - Throwaway container reached `/ping` on port 9696 and created the schema
+    (migrations completed). Schema dump: `prowlarr-main-schema.sql` (857
+    lines); schema restore exited 0 with no errors or warnings.
+  - pgloader default command failed with 5 errors and exit code 0:
+    - `Commands`: `CORRUPT: database disk image is malformed`, then
+      duplicate key `PK_Commands` for Id 50952 (0 rows committed).
+    - `History`: `CORRUPT: database disk image is malformed`; 22330 of
+      285915 rows committed before the error.
+    - `ScheduledTasks`: `junk in string "2025-07-02 20:16:20.5456616Z"`
+      and `The value NIL is not of type NUMBER` (0 rows committed).
+    - Summary: 5 errors, 22404 rows; partial Postgres counts in the
+      rehearsal database were Commands 0, History 22330, ScheduledTasks 0,
+      Indexers 5, Applications 3.
+  - Root cause: the live `/mnt/nas/prowlarr-config/prowlarr.db` is already
+    corrupt, not a pgloader option or cast problem. Its SHA-256
+    (`943c1439d2cc7fa9b364a7ce650450f18d622a9569107c616d67753a2461db88`)
+    equals the copy on TrueNAS and the cl03 copy. `PRAGMA integrity_check`
+    reports `Tree 14 page 42 cell 8: Rowid 50960 out of order`, wrong entry
+    counts for indexes `IX_ScheduledTasks_TypeName`, `IX_History_Date` and
+    `IX_History_DownloadId`, and `NUMERIC value in ScheduledTasks.TypeName`.
+    Direct reads fail with `database disk image is malformed` on `Commands`
+    and during a full column scan of `History`. `ScheduledTasks` contains
+    damaged rows (for example TypeName is integer `1`..`5` and Interval
+    holds timestamp text). A diagnostic `.recover` run on a throwaway
+    temporary copy gave `Commands` 276, `History` 285904,
+    `ScheduledTasks` 5 (with damaged values), `Indexers` 5 and
+    `Applications` 3; it was not used for the load.
+  - No pgloader cast or option was added because a cast would hide data
+    damage. Reset-sequences (step 6), row-count diff (step 7) and sanity
+    count (step 8) were not run after the failed load. Rehearsal databases
+    were dropped. Prowlarr must not proceed to cutover until the source data
+    is repaired or a recovery decision is made.
+- Cleanup and safety: all throwaway rehearsal containers and temp configs
+  were removed; all four `<app>-rehearsal` and `<app>-rehearsal-log`
+  databases were dropped. The real `<app>-main` and `<app>-log` databases,
+  the live apps, and the uncommitted Phase 1 working-tree files were not
+  changed. The work directory holds the helper scripts, the four rehearsal
+  SQLite copies and the four `<app>-main-schema.sql` files. This commit
+  changes only the runbook file.
