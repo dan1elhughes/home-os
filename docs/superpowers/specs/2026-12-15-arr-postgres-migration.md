@@ -703,3 +703,40 @@ sudo rm -rf /mnt/nas/arr-migration-work
 - Discoveries / deviations: none. The `git status --short` after validation
   listed only the three Phase 1 files (107 insertions total). The three files
   stay uncommitted until Phase 9 per the runbook (not staged in this commit).
+
+## Execution log — Phase 3
+
+- UTC time: 2026-12-15T21:46:49Z (performer, SSH on cl03, 10.10.10.23).
+- Reachability check (exact command from Phase 3):
+
+  ```text
+  10.10.10.60:5437 - accepting connections
+  10.10.10.60:5438 - accepting connections
+  10.10.10.60:5439 - accepting connections
+  10.10.10.60:5440 - accepting connections
+  ```
+
+- Log database creation (exact command from Phase 3): four `CREATE DATABASE`
+  results, one per app (sonarr, radarr, lidarr, prowlarr).
+- Database existence check (`SELECT datname FROM pg_database WHERE datname LIKE
+  '$app-%' ORDER BY 1`), results per app:
+
+  ```text
+  == sonarr (5437) ==
+  sonarr-log
+  sonarr-main
+  == radarr (5438) ==
+  radarr-log
+  radarr-main
+  == lidarr (5439) ==
+  lidarr-log
+  lidarr-main
+  == prowlarr (5440) ==
+  prowlarr-log
+  prowlarr-main
+  ```
+
+- Validation: passed. Each app has `<app>-log` and `<app>-main`, and all four
+  Postgres ports accept connections.
+- Discoveries / deviations: none. The Phase 1 working-tree edits stayed
+  uncommitted; this commit changes only the runbook file.
