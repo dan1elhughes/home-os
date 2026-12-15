@@ -1008,3 +1008,66 @@ the app sync. Then check:
 - Phase 7 verification was not run (left for the next performer). The Phase 1
   working-tree files were not committed; this commit changes only the runbook
   file.
+
+## Execution log — Phase 7
+
+- UTC time: first checks started at 2026-12-15T22:09:10Z; monitor re-checks
+  ended at 2026-12-15T22:14:19Z. Monitor time: about 5 minutes.
+- Nodes and containers (from `docker --context swarm service ps
+  media_<app>`): sonarr on cl01 (`10.10.10.21`, container `23ba9122a740`),
+  radarr on cl03 (`10.10.10.23`, container `13072075ed41`), lidarr on cl01
+  (container `e2c980b6c795`), prowlarr on cl01 (container `888487803a12`).
+  All four tasks were `Running`.
+- API checks (first run):
+
+  ```text
+  sonarr   version 4.0.20.3014  databaseType postgreSQL  databaseVersion 18.7  migrationVersion 217  series 74  timing 0.399083s
+  radarr   version 7.0.3.10918  databaseType postgreSQL  databaseVersion 18.7  migrationVersion 243  movies 237  timing 0.332819s
+  lidarr   version 3.1.6.5079   databaseType postgreSQL  databaseVersion 18.7  migrationVersion 81   artists 15  timing 0.359218s
+  prowlarr version 3.1.0.5799   databaseType postgreSQL  databaseVersion 18.7  migrationVersion 44   indexers 0, applications 0  timing 0.044010s
+  ```
+
+  Version and migrationVersion equal the Phase 5 values for all four apps.
+  The counts equal the Phase 5 values for sonarr, radarr and lidarr. Prowlarr
+  started fresh with no indexers and no applications. All timings are below
+  1 second.
+- Log check (`docker --context swarm service logs --since 20m media_<app>`
+  filtered for `database is locked` and `npgsql`): 0 matches for
+  `database is locked` and 0 matches for `npgsql` for all four apps. Radarr
+  and Lidarr had warnings, as expected, about HTTP 404 from Prowlarr
+  `/api?t=caps` for their old indexer IDs; Prowlarr has no indexers until
+  Phase 11.
+- Prowlarr application re-add: the Phase 5 export masked `apiKey` as
+  `********`. The payload for each application used the real API key from
+  `/mnt/nas/<app>-config/config.xml`, with `id` removed. `POST
+  /api/v1/applications` returned HTTP 201 for each application:
+  Lidarr (id 1), Radarr (id 2), Sonarr (id 3). `/api/v1/applications | jq
+  length` returns 3. Indexers were not re-added (`/api/v1/indexer | jq
+  length` returns 0, for Phase 11).
+- Write checks:
+  - Sonarr `POST /api/v3/command {"name":"RssSync"}` (id 1366404): status
+    `completed`, result `successful` (Reports found: 0, Reports grabbed: 0).
+  - Radarr `POST /api/v3/command {"name":"RssSync"}` (id 1319263): status
+    `completed`, result `successful`.
+  - Lidarr `POST /api/v1/command {"name":"RssSync"}` (id 1326254): status
+    `completed`, result `successful`.
+  - Prowlarr `POST /api/v1/command {"name":"RssSync"}` returned HTTP 500
+    (`System.InvalidOperationException: Sequence contains no matching
+    element`): `RssSync` is not a Prowlarr command name. No indexer, app or
+    database state changed. The retry used the harmless command
+    `POST /api/v1/command {"name":"CheckHealth"}` (id 1): status `completed`,
+    duration `00:00:00.5605375`. This is a command-name deviation, not a
+    database error.
+- Monitor re-check (about 5 minutes after first checks): timings were sonarr
+  `0.230489s` (series 74), radarr `0.151715s` (movies 237), lidarr
+  `0.131773s` (artists 15), prowlarr `0.007973s` (applications 3). Log check
+  again had 0 `database is locked` and 0 `npgsql` matches for all four apps.
+  All four tasks were `Running`.
+- Result: **PASS** for sonarr, radarr and lidarr. **PASS** for prowlarr
+  (fresh-start criteria and 3 applications restored). Dan's UI check at
+  `https://<app>.danhughes.dev` is still required.
+- Deviations: Prowlarr `RssSync` is not a valid command name (HTTP 500, see
+  above; used `CheckHealth`). The HTTP 404 caps warnings in Sonarr, Radarr
+  and Lidarr continue until Phase 11 adds the indexers and the indexer sync
+  runs. The Phase 1 working-tree files were not committed; this commit
+  changes only the runbook file.
