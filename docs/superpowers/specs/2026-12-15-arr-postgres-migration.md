@@ -24,6 +24,22 @@ Do **not** commit or push the `stacks/media/docker-compose.yml` change
 before the data is loaded. doco-cd polls `master` every 5 minutes and would
 restart the apps on empty Postgres databases.
 
+## Prowlarr decision (2026-12-15)
+
+The Prowlarr source database `/mnt/nas/prowlarr-config/prowlarr.db` is
+corrupt (`PRAGMA integrity_check` reports malformed trees/indexes on
+`Commands`, `History` and `ScheduledTasks`; pgloader fails with 5 errors).
+Dan chose a **fresh start** on Postgres for Prowlarr (low priority). So:
+
+- Prowlarr does not use pgloader or the saved schema. Its `prowlarr-main`
+  and `prowlarr-log` databases start empty; Prowlarr creates its schema and
+  defaults on first start.
+- Before cutover, export Prowlarr's indexers and applications via the API
+  (Phase 5) and re-add them after start (Phase 7). The Prowlarr API key in
+  `config.xml` does not change, so Sonarr, Radarr and Lidarr keep talking to
+  it.
+- Sonarr, Radarr and Lidarr still use the pgloader path and keep all data.
+
 ## Access and conventions
 
 - Repo on the laptop: `/Users/dan/src/github.com/dan1elhughes/home-os`.
@@ -291,10 +307,11 @@ END
 $$;
 ```
 
-Rehearse each app. The commands below show `sonarr`; repeat for `radarr`,
-`lidarr` and `prowlarr` using the values table (replace the app name, image,
-config dir, port, API port/prefix). The rehearsal does not touch the live
-apps.
+Rehearse each app. The commands below show `sonarr`; repeat for `radarr`
+and `lidarr` using the values table (replace the app name, image, config
+dir, port, API port/prefix). **Skip Prowlarr**: its source is corrupt and it
+starts fresh on Postgres (see "Prowlarr decision"). The rehearsal does not
+touch the live apps.
 
 1. Create the rehearsal databases:
 
@@ -474,11 +491,30 @@ Radarr `/api/v3/movie`, Lidarr `/api/v1/artist`, Prowlarr
 `/api/v1/indexer` and `/api/v1/applications`. Save the JSON output and
 counts to the pre-cutover directory. Expect `databaseType: sqLite` now.
 
+### Prowlarr export (fresh-start decision)
+
+Before stopping Prowlarr, export its indexers and applications so they can
+be re-added after the fresh start. On Prowlarr's node, with `cid` and `key`
+as above:
+
+```sh
+sudo mkdir -p /mnt/nas/arr-migration-backups/$(date +%F)/prowlarr
+docker exec "$cid" curl -s -H "X-Api-Key: $key" http://localhost:9696/api/v1/indexer \
+  | sudo tee /mnt/nas/arr-migration-backups/$(date +%F)/prowlarr/indexers.json >/dev/null
+docker exec "$cid" curl -s -H "X-Api-Key: $key" http://localhost:9696/api/v1/applications \
+  | sudo tee /mnt/nas/arr-migration-backups/$(date +%F)/prowlarr/applications.json >/dev/null
+```
+
+Check both files are non-empty JSON arrays with 5 indexers and 3
+applications. Do not copy the corrupt `prowlarr.db` into Postgres; the
+`prowlarr-main` and `prowlarr-log` databases stay empty.
+
 ## Phase 6 — cutover window (performer; backup, load, start)
 
 Prerequisites: Phase 2 done (TrueNAS), Phase 3 done (databases), Phase 4
-passed for each app, Phase 5 counts saved. Ask Dan for the go before the
-destructive steps in this phase.
+passed for sonarr, radarr and lidarr (Prowlarr is fresh-start), Phase 5
+counts and Prowlarr exports saved. Ask Dan for the go before the destructive
+steps in this phase.
 
 1. Stop the four apps from the laptop:
 
@@ -519,9 +555,11 @@ done
 Expected: each backup dir holds `<app>.db` and `config.xml` (plus any
 `-wal`/`-shm`/`logs.db` files). This is the rollback state.
 
-3. For each app, make a fresh SQLite copy from the stopped files and load
-   it into the real main database. Do the steps for all four apps before
-   deploying. Commands for `sonarr`; repeat with the values table.
+3. For sonarr, radarr and lidarr, make a fresh SQLite copy from the stopped
+   files and load it into the real main database. Do the steps for those
+   three apps before deploying. Commands for `sonarr`; repeat with the
+   values table. **Skip Prowlarr**: leave `prowlarr-main` and `prowlarr-log`
+   empty; the app creates its schema and defaults on first start.
 
 ```sh
 docker run --rm \
@@ -552,11 +590,11 @@ docker run --rm -i --network host postgres:18.7 \
   < /mnt/nas/arr-migration-work/reset-sequences.sql
 ```
 
-Repeat for radarr (5438, `radarr-cutover.db`, `radarr-main`), lidarr
-(5439, `lidarr-cutover.db`, `lidarr-main`) and prowlarr (5440,
-`prowlarr-cutover.db`, `prowlarr-main`). For each, confirm pgloader reports
-no errors and the diff check from Phase 4 step 7 against the cutover copy
-is empty. Leave `<app>-log` empty; the app creates its schema on start.
+Repeat for radarr (5438, `radarr-cutover.db`, `radarr-main`) and lidarr
+(5439, `lidarr-cutover.db`, `lidarr-main`). For each, confirm pgloader
+reports no errors and the diff check from Phase 4 step 7 against the
+cutover copy is empty. Leave `<app>-log` empty; the app creates its schema
+on start. Do not run this step for Prowlarr (fresh start).
 
 4. Deploy the media stack from the laptop with the working tree (still
    uncommitted edits):
@@ -592,7 +630,13 @@ Pass criteria for each app:
 - `databaseType: postgreSQL`.
 - `version` and `migrationVersion` equal the Phase 5 values.
 - Key counts equal the Phase 5 values: Sonarr series, Radarr movies,
-  Lidarr artists, Prowlarr indexers and applications.
+  Lidarr artists. Prowlarr starts fresh: verify `databaseType: postgreSQL`,
+  same `version`/`migrationVersion` as Phase 5, fast API and no errors.
+  Re-add Prowlarr's applications from the Phase 5 `applications.json`
+  (remove `id`, set `id: 0`, POST each to `/api/v1/applications`; if a POST
+  fails, add it in the Prowlarr UI from the JSON values), then confirm
+  `/api/v1/applications` returns 3. Prowlarr indexers are added by Dan in
+  Phase 11.
 - A `/series`, `/movie`, `/artist` or `/indexer` request returns in under
   1 second (was 14 to 40 seconds before).
 - Service logs since startup have no "database is locked" and no Npgsql
@@ -674,6 +718,37 @@ sudo rm -rf /mnt/nas/arr-migration-work
    TrueNAS backup regime covers `/mnt/SSD/local/cluster-db`, as for the
    other database datasets. If stronger point-in-time backups are wanted,
    add `pg_dump` jobs later.
+
+## Phase 11 — Dan: re-add the Prowlarr indexers
+
+Prowlarr started fresh on Postgres with its applications re-added. Dan adds
+the five public torrent indexers again in the Prowlarr UI. This is low
+priority and can happen after the migration is verified and committed.
+
+Open `https://prowlarr.danhughes.dev` → **Indexers** → **Add Indexer**.
+Search for each indexer name, select it, keep the default settings, set
+**Priority** to `25` and **Sync Profile** to `Standard` (or the default
+Application/Standard profile), and save. All five are **Torrent**,
+**Public**.
+
+| Indexer | Protocol | Privacy | Priority | Sync Profile | Categories |
+| --- | --- | --- | --- | --- | --- |
+| EZTV | torrent | Public | 25 | Standard | TV |
+| LimeTorrents | torrent | Public | 25 | Standard | Console, Movies, Audio, PC, TV, Books, Other |
+| The Pirate Bay | torrent | Public | 25 | Standard | Console, Movies, Audio, PC, TV, XXX, Books, Other |
+| TheRARBG | torrent | Public | 25 | Standard | Movies, Audio, PC, TV, XXX, Books, Other |
+| YTS | torrent | Public | 25 | Standard | Movies |
+
+Original values (from the old SQLite database, added Jan 2 2025) are also
+in `/mnt/nas/arr-migration-backups/<date>/prowlarr/indexers.json`.
+
+After adding all five, click **Sync App Indexers** in Prowlarr, or wait for
+the app sync. Then check:
+- Prowlarr Indexers shows 5 indexers, all enabled (for example
+  `/api/v1/indexer | jq length` returns 5 on Prowlarr's node).
+- Sonarr, Radarr and Lidarr show their Prowlarr indexers again
+  (`/api/v3/indexer` on Sonarr and Radarr, `/api/v1/indexer` on Lidarr).
+- Test one indexer search in Prowlarr.
 
 ## Execution log — Phase 1
 
