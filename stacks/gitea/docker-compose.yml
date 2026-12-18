@@ -1,6 +1,6 @@
 services:
   gitea:
-    image: docker.gitea.com/gitea:28.4
+    image: docker.gitea.com/gitea:28.5
     environment:
       - USER_UID=${PUID?error}
       - USER_GID=${PGID?error}
