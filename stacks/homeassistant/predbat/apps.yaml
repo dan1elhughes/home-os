@@ -127,35 +127,35 @@ pred_bat:
     write_and_poll_sleep: 2
 
   # SOC is fed as a percentage; Predbat derives kWh from soc_max. Cleaner
-  # than the Envoy available-energy sensor, which reports Wh: soc_kw is read
+  # than the stored-energy sensor, which reports Wh: soc_kw is read
   # with required_unit=kWh (auto-converts) but soc_max is NOT, so 15000 Wh
   # would be read as 15000 kWh. Hence the literal capacity below.
   soc_percent:
-    - sensor.envoy_122322027694_battery
+    - sensor.enphase_battery_soc
   # Total usable capacity in kWh (3x Encharge ~15 kWh). Keep as a literal;
-  # do NOT point at the Envoy Wh sensor (see above).
+  # do NOT point at the stored-energy sensor (see above).
   soc_max:
     - 15.0
 
   # --- Live power flows ------------------------------------------------------
   # The Envoy can't see the car and its consumption CT nets out the battery,
-  # so Predbat gets DERIVED sensors (home-assistant repo template.yaml) and
-  # models the car (Octopus Intelligent) and battery separately:
+  # so Predbat gets live sensors from the IQ Gateway local API
+  # (enphase_envoy_cloud_control local poll) and models the car (Octopus
+  # Intelligent) and battery separately:
   #   pv_power       myenergi generation CT (the real 1.2 kWp array;
   #                  consistent with pv_today and the Solcast forecast)
-  #   load_power     pure house
-  #                  = envoy_consumption - batt_charge + batt_discharge
+  #   load_power     pure house load from the Envoy load meter
   #   grid_power     myenergi hub import - export (signed: +import / -export)
-  #   battery_power  battery_total_power (+ve discharge / -ve charge --
+  #   battery_power  Enphase battery power (+ve discharge / -ve charge --
   #                  already Predbat's convention, no invert needed)
   pv_power:
     - sensor.myenergi_myenergi_hub_power_generation
   load_power:
-    - sensor.predbat_house_load_power
+    - sensor.enphase_battery_house_load_power
   grid_power:
     - sensor.predbat_grid_power
   battery_power:
-    - sensor.battery_total_power
+    - sensor.enphase_battery_power
 
   # --- PV forecast (Solcast cloud, direct) -----------------------------------
   # Predbat polls the Solcast hobbyist API itself (no HA integration): it
