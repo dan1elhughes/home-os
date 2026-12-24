@@ -63,11 +63,9 @@ pred_bat:
   # --- Energy counters (daily kWh, reset at midnight) ------------------------
   # Topology: 1.2 kWp PV -> dumb string inverter; the Enphase IQ 5P system is
   # batteries only (NO microinverters). The only real PV is the small array,
-  # measured by the myenergi generation CT -- NOT the Envoy production
-  # sensor, which reflects battery/AC flows (it read ~12 kWh, impossible for
-  # 1.2 kWp). Using the myenergi counter keeps PV actuals consistent with the
-  # Solcast 1.2 kWp forecast, so PV calibration correlates like-for-like once
-  # history accrues.
+  # measured by the myenergi generation CT. Using the myenergi counter keeps
+  # PV actuals consistent with the Solcast 1.2 kWp forecast, so PV
+  # calibration correlates like-for-like once history accrues.
   #
   # load_today is PURE house load from the Enphase cloud integration
   # (enphase_envoy_cloud_control). Its state is Enlighten's daily
@@ -75,9 +73,7 @@ pred_bat:
   # load with battery charge/discharge already separated out and the car
   # EXCLUDED (the Zappi shows on the grid CT but not in this figure).
   # total_increasing kWh, resets at local midnight -- exactly what load_today
-  # needs. Supersedes the earlier derived counter (Riemann integration of
-  # predbat_house_load_power -> utility_meter). Do NOT use the Envoy's
-  # energy_consumption_today: it bundles battery charging into "consumption".
+  # needs.
   load_today:
     - sensor.enphase_battery_enphase_today_consumption
   pv_today:
@@ -275,7 +271,7 @@ pred_bat:
   #     rate: 0
 
   # --- Cars (two EVs on a shared myenergi Zappi, both on IOG) ----------------
-  # Both cars charge on the same Zappi circuit the Envoy can't see, but it
+  # Both cars charge on the same Zappi circuit the Envoy CTs can't see, but it
   # DOES appear in the myenergi true-grid CT and (historically) in load.
   # Predbat models each car separately so car charging must be stripped from
   # load history -- otherwise the ~1.9 kW car (~0.95 kWh/30min) inflates the
