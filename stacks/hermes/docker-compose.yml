@@ -1,6 +1,6 @@
 services:
   hermes:
-    image: nousresearch/hermes-agent:v1.1.0
+    image: nousresearch/hermes-agent:v1.1.1
     # The image entrypoint (s6 /init) must stay: it drops to the hermes user
     # and reaps the processes MCP and tools leave behind.
     command: gateway run
