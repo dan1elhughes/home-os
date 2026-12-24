@@ -50,7 +50,7 @@ services:
         - "kuma.prowlarr.http.url=https://prowlarr.danhughes.dev/ping"
 
   radarr:
-    image: ghcr.io/linuxserver/radarr:7.0.3
+    image: ghcr.io/linuxserver/radarr:7.1.2
     environment:
       - PUID=${PUID?error}
       - PGID=${PGID?error}
