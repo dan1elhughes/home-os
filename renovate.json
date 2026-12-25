@@ -5,7 +5,9 @@
   "prHourlyLimit": 0,
   "pruneStaleBranches": true,
   "recreateWhen": "always",
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "fetchChangeLogs": "off",
   // Renovate merges its own PRs instead of handing them to GitHub's
   // auto-merge, so a merge waits for the next run and the `validate` check.
