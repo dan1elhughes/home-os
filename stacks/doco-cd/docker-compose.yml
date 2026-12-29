@@ -1,7 +1,7 @@
 services:
   doco-cd:
     # Pinned tag; Renovate manages this like every other image.
-    image: ghcr.io/kimdre/doco-cd:0.145.1
+    image: ghcr.io/kimdre/doco-cd:0.146.0
     environment:
       TZ: Europe/London
       LOG_LEVEL: info
