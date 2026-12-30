@@ -23,6 +23,7 @@ services:
       - uploads_profile:/data/profile
       - uploads_backups:/data/backups
       - thumbs:/data/thumbs
+      - cache:/cache
     deploy:
       labels:
         - "traefik.enable=true"
@@ -60,6 +61,7 @@ services:
       - uploads_profile:/data/profile
       - uploads_backups:/data/backups
       - thumbs:/data/thumbs
+      - cache:/cache
     deploy:
       mode: global
       labels:
@@ -147,6 +149,10 @@ volumes:
   # Machine-learning model cache. Node-local by design: it is a disposable
   # cache and there is no reason to share it over NFS.
   ml-cache:
+    driver: local
+  # Immich v4 /cache (ephemeral server data, e.g. reverse geocoding downloads).
+  # Node-local like ml-cache; a task that moves to another node starts cold.
+  cache:
     driver: local
 
 networks:
