@@ -150,8 +150,10 @@ volumes:
   # cache and there is no reason to share it over NFS.
   ml-cache:
     driver: local
-  # Immich v4 /cache (ephemeral server data, e.g. reverse geocoding downloads).
-  # Node-local like ml-cache; a task that moves to another node starts cold.
+  # Immich v4 /cache (ephemeral data, e.g. reverse geocoding downloads).
+  # Node-local like ml-cache. Docker creates the volume directory as root, but
+  # the containers run as 3000:3000: chown
+  # /var/lib/docker/volumes/immich_cache/_data to 3000:3000 on each node.
   cache:
     driver: local
 

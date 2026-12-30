@@ -41,7 +41,7 @@ services:
       start_period: 30s
 
   immich-postgres:
-    image: ghcr.io/immich-app/postgres:18-vectorchord0.5.3
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: immich

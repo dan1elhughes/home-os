@@ -16,10 +16,10 @@ the swarm.
 | Container | Image | Data path on NAS | Host port |
 |---|---|---|---|
 | `homeassistant-postgres` | `postgres:18-alpine` | `/mnt/SSD/local/cluster-db/homeassistant` | 5432 |
-| `immich-postgres` | `ghcr.io/immich-app/postgres:18-vectorchord0.5.3` | `/mnt/SSD/local/cluster-db/immich` | 5433 |
-| `gitea-postgres` | `postgres:18.6` | `/mnt/SSD/local/cluster-db/gitea` | 5434 |
-| `mcpjungle-postgres` | `postgres:18.6` | `/mnt/SSD/local/cluster-db/mcpjungle` | 5435 |
-| `ombi-postgres` | `postgres:18.6` | `/mnt/SSD/local/cluster-db/ombi` | 5436 |
+| `immich-postgres` | `ghcr.io/immich-app/postgres:19-vectorchord1.5.0` | `/mnt/SSD/local/cluster-db/immich` | 5433 |
+| `gitea-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/gitea` | 5434 |
+| `mcpjungle-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/mcpjungle` | 5435 |
+| `ombi-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/ombi` | 5436 |
 | `sonarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/sonarr` | 5437 |
 | `radarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/radarr` | 5438 |
 | `lidarr-postgres` | `postgres:18.7` | `/mnt/SSD/local/cluster-db/lidarr` | 5439 |
@@ -28,6 +28,22 @@ the swarm.
 
 Each of the four arr Postgres instances also needs a second database
 `<app>-log` (`createdb`). The four new datasets are owner 999:999.
+
+## Postgres major upgrades
+
+Postgres 18+ stores its cluster in a versioned directory under the mounted
+parent (`/var/lib/postgresql/18/docker`). To move a database to a new major
+version, switch the app to the image's `-upgrade` tag, wait for
+`Major upgrade N -> M complete` in the container log, then switch to the same
+tag without `-upgrade`. The old cluster stays in `<data path>/N/docker.bak`
+until deleted.
+
+`immich-postgres` moved from Postgres 18 to 19 on 2026-12-30 with
+`ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade`. The upgrade drops
+the `vchord` extension and its `clip_index` and `face_index` indexes; Immich
+recreates them at its next start. Rollback: stop the app, delete `19/docker`,
+rename `18/docker.bak` back to `18/docker`, and set the image back to the
+`18-vectorchord0.5.3` tag.
 
 ## Deviation from the runbook
 
